@@ -11,7 +11,7 @@ on:
       - 'version.properties'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-debug:
@@ -53,3 +53,9 @@ jobs:
           name: Eta-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish Debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "debug-${GITHUB_RUN_NUMBER}" app/build/outputs/apk/debug/*.apk --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease --title "Eta debug build #${GITHUB_RUN_NUMBER}" --notes "Automated debug build for ${GITHUB_SHA}"
