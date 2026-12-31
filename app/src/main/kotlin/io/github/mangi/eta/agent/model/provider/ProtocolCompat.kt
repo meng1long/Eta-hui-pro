@@ -212,7 +212,7 @@ internal object ProtocolCompat {
                 AnthropicThinkingMode.ADAPTIVE
             },
             supportsThinkingDisplaySummarized = isOfficialAnthropic,
-            requiresThinkingSignatureOnToolTurn = isOfficialAnthropic,
+            requiresThinkingSignatureOnToolTurn = isOfficialAnthropic && host == "api.anthropic.com",
             supportsTemperature = config.supportsTemperature != false && !hasActiveReasoning,
             defaultMaxTokens = ceiling?.let { rawDefaultMaxTokens.coerceAtMost(it) } ?: rawDefaultMaxTokens,
             reasoningMinMaxTokens = ANTHROPIC_ADAPTIVE_DEFAULT_MAX_TOKENS,
