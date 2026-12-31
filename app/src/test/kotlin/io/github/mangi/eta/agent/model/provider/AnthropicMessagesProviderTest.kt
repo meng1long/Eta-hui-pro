@@ -11,6 +11,7 @@ import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesProvider
+import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesStream
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
@@ -741,7 +742,7 @@ class AnthropicMessagesProviderTest {
     }
 
     @Test
-    fun rejectsToolRoundWhoseThinkingBlockHasNoSignature() {
+    fun rejectsToolRoundWhoseThinkingBlockHasNoSignatureOnOfficialEndpoint() {
         val body = buildString {
             append(blockStart(0, JSONObject().put("type", "thinking").put("thinking", "需要调用工具")))
             append(blockStop(0))
@@ -755,12 +756,62 @@ class AnthropicMessagesProviderTest {
             append(blockStop(1))
             append(event("message_stop", JSONObject()))
         }
-        withAnthropicServer(body) { baseUrl ->
-            val failure = runCatching {
-                AnthropicMessagesProvider.complete(providerRequest(baseUrl), AgentRunController())
-            }.exceptionOrNull()
-            assertTrue(failure?.message.orEmpty().contains("缺少思考签名"))
+        val failure = runCatching {
+            AnthropicMessagesStream.read(
+                stream = body.byteInputStream(),
+                runController = AgentRunController(),
+                requireThinkingSignature = true,
+            ) {}
+        }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("缺少思考签名"))
+    }
+
+    @Test
+    fun onlyOfficialAnthropicHostRequiresThinkingSignatureOnToolTurn() {
+        val official = ProtocolCompat.anthropic(
+            providerRequest("https://api.anthropic.com").config.copy(
+                providerSourceType = ProviderSourceTypes.ANTHROPIC,
+            ),
+        )
+        assertTrue(official.requiresThinkingSignatureOnToolTurn)
+
+        val explicitAnthropicSourceOnRelay = ProtocolCompat.anthropic(
+            providerRequest("https://relay.example.com/anthropic/v1").config.copy(
+                providerSourceType = ProviderSourceTypes.ANTHROPIC,
+            ),
+        )
+        assertFalse(explicitAnthropicSourceOnRelay.requiresThinkingSignatureOnToolTurn)
+
+        // 局域网 Anthropic 协议中继（如 Magpie）：按协议归入 ANTHROPIC 来源，但不是官方端点。
+        val lanRelay = ProtocolCompat.anthropic(providerRequest("http://192.168.1.20:3425/v1").config)
+        assertFalse(lanRelay.requiresThinkingSignatureOnToolTurn)
+    }
+
+    @Test
+    fun anthropicProtocolRelayAcceptsUnsignedThinkingToolTurn() {
+        val body = buildString {
+            append(blockStart(0, JSONObject().put("type", "thinking").put("thinking", "需要调用工具")))
+            append(blockStop(0))
+            append(
+                blockStart(
+                    1,
+                    JSONObject().put("type", "tool_use").put("id", "toolu_1")
+                        .put("name", "device_info").put("input", JSONObject()),
+                ),
+            )
+            append(blockStop(1))
+            append(event("message_delta", JSONObject().put("delta", JSONObject().put("stop_reason", "tool_use"))))
+            append(event("message_stop", JSONObject()))
         }
+        lateinit var assistant: AgentMessage.Assistant
+        withAnthropicServer(body) { baseUrl ->
+            assistant = AnthropicMessagesProvider.complete(
+                providerRequest(baseUrl),
+                AgentRunController(),
+            ).assistantMessage
+        }
+        assertEquals("需要调用工具", assistant.reasoningContent)
+        assertEquals("toolu_1", assistant.toolCalls.single().id)
     }
 
     @Test
